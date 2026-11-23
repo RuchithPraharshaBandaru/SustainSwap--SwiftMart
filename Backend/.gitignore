@@ -1,0 +1,8 @@
+node_modules
+.env
+.venv
+pyvenv.cfg
+logs/
+*.log
+access.log
+benchmark/
