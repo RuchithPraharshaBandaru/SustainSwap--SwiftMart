@@ -43,7 +43,7 @@ import Review from '../models/Reviews.js';
 import SellProduct from '../models/SellProduct.js';
 
 import Order from "../models/orders.js";
-import UserHistory from "../models/userHistory.js";
+import { fulfil, releaseReservedCoins } from "../utils/stripeFulfillment.js";
 import path from 'path';
 import Stripe from "stripe";
 import dotenv from "dotenv";
@@ -266,56 +266,6 @@ router.get("/checkout-details", isAuthenticated, getCheckoutDetailsController);
 // Process the payment
 router.post("/payment", isAuthenticated, processPaymentController);
 
-// Atomically complete a Stripe order and clear the user's cart without Mongoose VersionError races
-async function completeStripeOrder(orderId, sessionId) {
-    const order = await Order.findOneAndUpdate(
-        { _id: orderId, paymentStatus: { $ne: "Completed" } },
-        {
-            $set: {
-                paymentStatus: "Completed",
-                orderStatus: "Processing",
-                paymentMethod: "Stripe",
-                paymentProvider: "Stripe",
-                stripeSessionId: sessionId,
-            },
-        },
-        { new: true }
-    );
-
-    if (!order) {
-        const existing = await Order.findById(orderId);
-        if (!existing) return { notFound: true };
-        return { alreadyCompleted: true, order: existing };
-    }
-
-    const userUpdate = { $set: { cart: [] } };
-    if (order.coinsUsed > 0) {
-        userUpdate.$inc = { coins: -order.coinsUsed };
-    }
-    await User.updateOne({ _id: order.userId }, userUpdate);
-    if (order.coinsUsed > 0) {
-        await User.updateOne({ _id: order.userId, coins: { $lt: 0 } }, { $set: { coins: 0 } });
-    }
-
-    await UserHistory.updateOne(
-        { userId: order.userId },
-        {
-            $push: {
-                orders: {
-                    orderId: order._id,
-                    products: order.products,
-                    totalAmount: order.totalAmount,
-                    purchaseDate: new Date(),
-                    status: "Completed",
-                },
-            },
-        },
-        { upsert: true }
-    );
-
-    return { alreadyCompleted: false, order };
-}
-
 // Confirm Stripe payment without webhooks (dev flow)
 router.post("/stripe/confirm", isAuthenticated, async (req, res) => {
     if (!stripe) {
@@ -342,7 +292,7 @@ router.post("/stripe/confirm", isAuthenticated, async (req, res) => {
             return res.status(403).json({ error: "Order does not belong to user" });
         }
 
-        const result = await completeStripeOrder(orderId, session.id);
+        const result = await fulfil(orderId, session.id);
         if (result.notFound) {
             return res.status(404).json({ error: "Order not found" });
         }
@@ -354,7 +304,7 @@ router.post("/stripe/confirm", isAuthenticated, async (req, res) => {
     }
 });
 
-// Stripe webhook for completing orders
+// Stripe webhook for completing orders and releasing expired coin reservations
 router.post("/stripe/webhook", async (req, res) => {
     if (!stripe) {
         return res.status(500).json({ error: "Stripe is not configured on the server" });
@@ -366,24 +316,32 @@ router.post("/stripe/webhook", async (req, res) => {
         return res.status(500).json({ error: "Stripe webhook is not configured" });
     }
 
+    const rawBody = Buffer.isBuffer(req.body) ? req.body : req.rawBody;
     let event;
     try {
-        event = stripe.webhooks.constructEvent(req.rawBody, signature, webhookSecret);
+        event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
     } catch (err) {
         return res.status(400).json({ error: "Invalid Stripe signature" });
     }
 
-    if (event.type !== "checkout.session.completed") {
-        return res.json({ received: true });
-    }
-
     try {
         const session = event.data.object;
-        const orderId = session.metadata?.orderId;
+        const orderId = session?.metadata?.orderId;
 
-        const result = await completeStripeOrder(orderId, session.id);
-        if (result.notFound) {
-            return res.status(404).json({ error: "Order not found" });
+        if (event.type === "checkout.session.completed") {
+            if (session.payment_status !== "paid") {
+                return res.json({ received: true, skipped: "payment_not_paid" });
+            }
+            const result = await fulfil(orderId, session.id);
+            if (result.notFound) {
+                return res.status(404).json({ error: "Order not found" });
+            }
+            return res.json({ received: true });
+        }
+
+        if (event.type === "checkout.session.expired") {
+            await releaseReservedCoins(orderId);
+            return res.json({ received: true });
         }
 
         return res.json({ received: true });

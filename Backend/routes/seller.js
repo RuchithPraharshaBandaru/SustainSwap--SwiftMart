@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import Product from '../models/product.js';
 import cloudinary, { upload } from '../config/cloudinary.js';
+import { enqueueMediaCleanup } from '../config/queue.js';
 import Order from '../models/orders.js';
 import mongoose from 'mongoose';
 import User from '../models/user.js';
@@ -279,10 +280,13 @@ router.delete('/product/:id', isAuthenticated, async (req, res) => {
       });
     }
 
-    await Promise.all([
+    const [, deletedProduct] = await Promise.all([
       Seller.findOneAndUpdate({ _id: req.userId }, { $pull: { products: id } }, { new: true }),
       Product.findByIdAndDelete(id)
     ]);
+    if (deletedProduct?.image) {
+      enqueueMediaCleanup(deletedProduct.image).catch(() => {});
+    }
     console.log('sucess');
     return res.json({
       message: 'Products removed successfully',

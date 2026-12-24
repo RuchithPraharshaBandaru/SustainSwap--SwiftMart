@@ -3,8 +3,11 @@ import Stripe from "stripe";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
+import mongoose from "mongoose";
 import User from '../models/user.js';
 import Product from '../models/product.js';
+import CoinLedger from '../models/coinLedger.js';
+import { releaseReservedCoins } from '../utils/stripeFulfillment.js';
 import bcrypt from 'bcryptjs';
 import blogPosts from "../data/blogId.json" with {type: "json"}
 import { assignUserToManager } from '../utils/managerAssignment.js';
@@ -870,11 +873,10 @@ const processPaymentController = async (req, res) => {
     }
 
     const useStripeCheckout = paymentMethod === "stripe" && totalAmount > 0;
-    if (!useStripeCheckout) {
-      user.coins -= coinsUsed;
-    }
+    const orderId = new mongoose.Types.ObjectId();
 
-    const newOrder = new Order({
+    const orderPayload = {
+      _id: orderId,
       userId: user._id,
       products,
       totalAmount,
@@ -891,12 +893,49 @@ const processPaymentController = async (req, res) => {
         pincode: address.pincode,
         phone: address.phone,
       },
-    });
+    };
 
-    await newOrder.save();
+    if (coinsUsed > 0) {
+      try {
+        await mongoose.connection.transaction(async (session) => {
+          const updatedUser = await User.findOneAndUpdate(
+            { _id: user._id, coins: { $gte: coinsUsed } },
+            { $inc: { coins: -coinsUsed } },
+            { session, new: true }
+          );
+          if (!updatedUser) {
+            throw new Error("Insufficient coins");
+          }
+          await CoinLedger.create(
+            [
+              {
+                userId: user._id,
+                amount: -coinsUsed,
+                type: "reserve",
+                refId: String(orderId),
+              },
+            ],
+            { session }
+          );
+          await Order.create([orderPayload], { session });
+        });
+      } catch (txErr) {
+        if (txErr?.message === "Insufficient coins") {
+          return res.status(409).json({
+            error: "Insufficient coins",
+          });
+        }
+        throw txErr;
+      }
+    } else {
+      await Order.create(orderPayload);
+    }
+
+    const newOrder = await Order.findById(orderId);
 
     if (useStripeCheckout) {
       if (!stripe) {
+        await releaseReservedCoins(orderId).catch(() => {});
         return res.status(500).json({
           error: "Stripe is not configured on the server"
         });
@@ -938,6 +977,7 @@ const processPaymentController = async (req, res) => {
         });
       } catch (stripeError) {
         console.error("Stripe checkout session error:", stripeError);
+        await releaseReservedCoins(orderId).catch(() => {});
         return res.status(502).json({
           error: "Stripe session creation failed",
           orderId: newOrder._id
@@ -965,8 +1005,7 @@ const processPaymentController = async (req, res) => {
 
     await userHistory.save();
 
-    user.cart = [];
-    await user.save();
+    await User.updateOne({ _id: user._id }, { $set: { cart: [] } });
 
     res.status(200).json({
       message: "Payment processed and order placed successfully",

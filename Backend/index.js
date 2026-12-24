@@ -37,12 +37,13 @@ import jwt from "jsonwebtoken";
 import bodyParser from "body-parser";
 import morgan from "morgan";
 import rateLimit from "express-rate-limit";
-import csurf from "csurf";
+import { doubleCsrf } from "csrf-csrf";
 import { createStream } from "rotating-file-stream";
 import passport from "passport";
 import configurePassport from "./config/passport.js";
 import { swaggerUi, swaggerSpec } from "./swagger.js";
 import { redisAvailable } from "./config/redis.js";
+import { initQueues, closeQueues, queueAvailable } from "./config/queue.js";
 import { cacheInvalidationMiddleware } from "./middleware/redisCache.js";
 import mongoose from "mongoose";
 
@@ -104,6 +105,9 @@ const accessLogStream = createStream("access.log", {
 app.use(morgan("combined", { stream: accessLogStream }));
 
 app.use(cookieParser());
+// Stripe webhook signature verification requires the raw request body
+app.use("/api/v1/user/stripe/webhook", express.raw({ type: "application/json" }));
+app.use("/api/v1/industry/stripe/webhook", express.raw({ type: "application/json" }));
 app.use(bodyParser.json({
   limit: "2mb",
   verify: (req, res, buf) => {
@@ -125,11 +129,15 @@ const apiLimiter = rateLimit({
 app.use("/api/", apiLimiter);
 
 const isProduction = process.env.NODE_ENV === "production";
-const csrfProtection = csurf({
-  cookie: {
+const { generateCsrfToken, doubleCsrfProtection } = doubleCsrf({
+  getSecret: () => process.env.SESSION_SECRET || process.env.JWT_SECRET || "secret-swiftmart",
+  getSessionIdentifier: (req) => req.sessionID || req.cookies?.token || req.ip || "anonymous",
+  cookieName: isProduction ? "__Host-psifi.x-csrf-token" : "psifi.x-csrf-token",
+  cookieOptions: {
     httpOnly: true,
     sameSite: isProduction ? "none" : "lax",
     secure: isProduction,
+    path: "/",
   },
 });
 
@@ -137,7 +145,7 @@ app.use((req, res, next) => {
   if (req.path.startsWith("/api/") && req.path !== "/api/v1/csrf-token") {
     return next();
   }
-  return csrfProtection(req, res, next);
+  return doubleCsrfProtection(req, res, next);
 });
 
 // Clear invalid auth token cookies on every request
@@ -194,12 +202,13 @@ app.get("/api/v1/health", (req, res) => {
     uptime: Math.floor(process.uptime()),
     db: dbState,
     redis: redisAvailable ? "connected" : "disabled",
+    queues: queueAvailable ? "enabled" : "inline-fallback",
     timestamp: new Date().toISOString(),
   });
 });
 
 app.get("/api/v1/csrf-token", (req, res) => {
-  res.json({ csrfToken: req.csrfToken() });
+  res.json({ csrfToken: generateCsrfToken(req, res) });
 });
 
 // Swagger API Documentation
@@ -264,14 +273,16 @@ app.get("*", (req, res) => {
 const PORT = process.env.PORT || 8000;
 server.listen(PORT, () => {
   dbConnection();
+  initQueues();
   console.log(`Server running on http://localhost:${PORT}`);
   console.log(`Redis caching: ${redisAvailable ? '✅ enabled' : '⚠️  disabled (set UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN in .env)'}`);
 });
 
 // Graceful shutdown for container/PaaS redeploys
 const gracefulShutdown = (signal) => {
-  console.log(`${signal} received: closing HTTP server and MongoDB connection`);
+  console.log(`${signal} received: closing HTTP server, queues, and MongoDB connection`);
   server.close(async () => {
+    await closeQueues().catch(() => {});
     await mongoose.connection.close().catch(() => {});
     process.exit(0);
   });

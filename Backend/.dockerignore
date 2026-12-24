@@ -1,0 +1,9 @@
+node_modules
+.env
+.env.*
+logs
+*.log
+.git
+.venv
+tests
+coverage

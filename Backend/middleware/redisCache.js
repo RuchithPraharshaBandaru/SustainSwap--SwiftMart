@@ -1,4 +1,5 @@
 import { redis, redisAvailable } from "../config/redis.js";
+import { enqueueCacheInvalidation } from "../config/queue.js";
 
 /**
  * Build a deterministic cache key from the request.
@@ -218,7 +219,7 @@ export function cacheInvalidationMiddleware(req, res, next) {
     if (res.statusCode < 400) {
       const prefixes = resolvePrefixes(req.originalUrl);
       if (prefixes.length) {
-        invalidateByPrefixes(prefixes).catch((err) =>
+        enqueueCacheInvalidation(prefixes).catch((err) =>
           console.error("Background cache invalidation error:", err.message)
         );
       }

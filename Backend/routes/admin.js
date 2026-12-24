@@ -1,5 +1,6 @@
 import express from "express";
 import { cacheMiddleware } from "../middleware/redisCache.js";
+import { enqueueMediaCleanup } from "../config/queue.js";
 const router = express.Router();
 import User from "../models/user.js";
 import Product from "../models/product.js";
@@ -462,6 +463,9 @@ router.delete("/products/:id", adminOrManagerAuth, async (req, res) => {
       return sendError(res, 403, "Access denied", null, { code: "NOT_ASSIGNED" });
     }
     await product.deleteOne();
+    if (product.image) {
+      enqueueMediaCleanup(product.image).catch(() => {});
+    }
     // Best-effort detach from seller's products if such relation exists
     await Seller.updateMany({}, { $pull: { products: id } });
     return sendSuccess(res, "Product deleted successfully", {});
