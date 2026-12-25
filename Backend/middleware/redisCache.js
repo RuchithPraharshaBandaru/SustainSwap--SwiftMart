@@ -36,9 +36,14 @@ export function cacheMiddleware(ttlSeconds = 120) {
       const cached = await redis.get(key);
 
       if (cached !== null && cached !== undefined) {
-        // Upstash REST SDK auto-parses JSON, so `cached` is already an object
-        res.set("X-Cache", "HIT");
-        return res.json(cached);
+        const isEmptyBlogs =
+          (Array.isArray(cached?.blogs) && cached.blogs.length === 0) ||
+          (Array.isArray(cached?.data?.blogs) && cached.data.blogs.length === 0);
+        if (!isEmptyBlogs) {
+          // Upstash REST SDK auto-parses JSON, so `cached` is already an object
+          res.set("X-Cache", "HIT");
+          return res.json(cached);
+        }
       }
     } catch (err) {
       // Redis read failed — fall through to handler
@@ -48,8 +53,11 @@ export function cacheMiddleware(ttlSeconds = 120) {
     // Monkey-patch res.json to intercept the response and cache it
     const originalJson = res.json.bind(res);
     res.json = (body) => {
-      // Only cache successful responses (2xx)
-      if (res.statusCode >= 200 && res.statusCode < 300) {
+      const isEmptyBlogs =
+        (Array.isArray(body?.blogs) && body.blogs.length === 0) ||
+        (Array.isArray(body?.data?.blogs) && body.data.blogs.length === 0);
+      // Only cache successful, non-empty blog responses (2xx)
+      if (res.statusCode >= 200 && res.statusCode < 300 && !isEmptyBlogs) {
         // Fire-and-forget write to Redis
         redis
           .set(key, JSON.stringify(body), { ex: ttlSeconds })

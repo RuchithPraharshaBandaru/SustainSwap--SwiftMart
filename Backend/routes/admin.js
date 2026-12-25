@@ -1,5 +1,5 @@
 import express from "express";
-import { cacheMiddleware } from "../middleware/redisCache.js";
+import { cacheMiddleware, invalidateByPrefixes } from "../middleware/redisCache.js";
 import { enqueueMediaCleanup } from "../config/queue.js";
 const router = express.Router();
 import User from "../models/user.js";
@@ -1178,6 +1178,7 @@ router.post("/blog", verifyAdmin, multerUpload.single("image"), async (req, res)
         imageUrl = result.secure_url;
         const blog = new Blog({ title, content, author, image: imageUrl });
         await blog.save();
+        await invalidateByPrefixes(["cache:GET:/api/v1/user/blogs", "cache:GET:/api/v1/admin/blogs"]).catch(() => {});
         return sendCreated(res, "Blog created successfully", { blog });
       });
       result.end(req.file.buffer);
@@ -1185,6 +1186,7 @@ router.post("/blog", verifyAdmin, multerUpload.single("image"), async (req, res)
     } else {
       const blog = new Blog({ title, content, author });
       await blog.save();
+      await invalidateByPrefixes(["cache:GET:/api/v1/user/blogs", "cache:GET:/api/v1/admin/blogs"]).catch(() => {});
       return sendCreated(res, "Blog created successfully", { blog });
     }
   } catch (error) {
