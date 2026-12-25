@@ -304,6 +304,51 @@ router.post("/stripe/confirm", isAuthenticated, async (req, res) => {
     }
 });
 
+// Release reserved coins immediately when a user cancels or navigates back from Stripe Checkout
+router.post("/stripe/cancel", isAuthenticated, async (req, res) => {
+    if (!stripe) {
+        return res.status(500).json({ error: "Stripe is not configured on the server" });
+    }
+    const { sessionId } = req.body;
+    if (!sessionId) {
+        return res.status(400).json({ error: "sessionId is required" });
+    }
+
+    try {
+        const session = await stripe.checkout.sessions.retrieve(sessionId);
+        if (session.client_reference_id && session.client_reference_id !== String(req.userId)) {
+            return res.status(403).json({ error: "Order does not belong to user" });
+        }
+        if (session.payment_status === "paid") {
+            return res.status(400).json({ error: "Payment already completed" });
+        }
+
+        const orderId = session.metadata?.orderId;
+        if (!orderId) {
+            return res.status(400).json({ error: "Order reference missing" });
+        }
+
+        // Expire the checkout session so it cannot be paid after coins are refunded
+        if (session.status === "open") {
+            await stripe.checkout.sessions.expire(sessionId).catch(() => {});
+        }
+
+        const result = await releaseReservedCoins(orderId);
+        if (result?.notFound) {
+            return res.status(404).json({ error: "Order not found" });
+        }
+
+        return res.json({
+            success: true,
+            released: Boolean(result?.released),
+            orderId
+        });
+    } catch (err) {
+        console.error("Stripe cancel error:", err);
+        return res.status(500).json({ error: "Stripe cancellation failed" });
+    }
+});
+
 // Stripe webhook for completing orders and releasing expired coin reservations
 router.post("/stripe/webhook", async (req, res) => {
     if (!stripe) {

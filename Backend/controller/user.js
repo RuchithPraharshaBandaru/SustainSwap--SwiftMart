@@ -965,7 +965,7 @@ const processPaymentController = async (req, res) => {
           client_reference_id: String(user._id),
           metadata: { orderId: String(newOrder._id) },
           success_url: `${frontendUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${frontendUrl}/checkout/cancel`,
+          cancel_url: `${frontendUrl}/checkout/cancel?session_id={CHECKOUT_SESSION_ID}`,
         });
 
         newOrder.stripeSessionId = session.id;
@@ -973,6 +973,7 @@ const processPaymentController = async (req, res) => {
 
         return res.status(200).json({
           checkoutUrl: session.url,
+          sessionId: session.id,
           orderId: newOrder._id
         });
       } catch (stripeError) {

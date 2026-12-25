@@ -366,6 +366,26 @@ export const apiConfirmStripePayment = async (sessionId) => {
 };
 
 /**
+ * Releases reserved coins immediately when Stripe Checkout is canceled or navigated back from.
+ * @param {string} sessionId
+ */
+export const apiCancelStripePayment = async (sessionId) => {
+    const response = await fetch(`${API_BASE_URL}/stripe/cancel`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sessionId }),
+        credentials: 'include',
+    });
+    if (!response.ok) {
+        const err = await response.json();
+        throw new Error(err.error || err.message || 'Stripe cancellation failed');
+    }
+    return response.json();
+};
+
+/**
  * Syncs the Redux cart with the backend before checkout
  * @param {Array} cartItems - Array of cart items from Redux
  * @returns {Promise<Object>}

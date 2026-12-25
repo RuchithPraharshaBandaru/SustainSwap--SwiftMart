@@ -1,7 +1,25 @@
-import React from "react";
-import { Link } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { apiCancelStripePayment } from "../../services/api";
 
 const CheckoutCancel = () => {
+    const [searchParams] = useSearchParams();
+    const [releasedCoins, setReleasedCoins] = useState(false);
+
+    useEffect(() => {
+        const sessionId =
+            searchParams.get("session_id") ||
+            sessionStorage.getItem("pendingStripeSessionId");
+        sessionStorage.removeItem("pendingStripeSessionId");
+        if (!sessionId) return;
+
+        apiCancelStripePayment(sessionId)
+            .then((res) => {
+                if (res?.released) setReleasedCoins(true);
+            })
+            .catch(() => {});
+    }, [searchParams]);
+
     return (
         <div className="min-h-screen bg-gray-50 dark:bg-gray-900 py-16 px-4">
             <div className="max-w-2xl mx-auto bg-white dark:bg-gray-800 shadow-xl rounded-2xl p-8 text-center">
@@ -9,6 +27,11 @@ const CheckoutCancel = () => {
                 <p className="mt-3 text-gray-600 dark:text-gray-300">
                     Your payment was canceled. You can retry checkout whenever you are ready.
                 </p>
+                {releasedCoins && (
+                    <p className="mt-2 text-sm text-green-600 dark:text-green-400">
+                        Your reserved virtual coins have been restored to your balance.
+                    </p>
+                )}
                 <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
                     <Link
                         to="/checkout"

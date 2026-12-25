@@ -16,6 +16,7 @@ const CheckoutSuccess = () => {
             setStatus("missing");
             return;
         }
+        sessionStorage.removeItem("pendingStripeSessionId");
 
         const confirm = async () => {
             try {

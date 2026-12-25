@@ -1,7 +1,7 @@
 // src/components/pages/CheckoutPage.jsx
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiGetCheckoutDetails, apiSubmitPayment } from '../../services/api';
+import { apiCancelStripePayment, apiGetCheckoutDetails, apiSubmitPayment } from '../../services/api';
 import { CreditCard, Wallet, Truck, Coins } from 'lucide-react'; 
 import { isValidPhone, isValidPincode } from '../../utils/validators';
 
@@ -30,6 +30,11 @@ const CheckoutPage = () => {
     useEffect(() => {
         const fetchDetails = async () => {
             try {
+                const pendingSessionId = sessionStorage.getItem('pendingStripeSessionId');
+                if (pendingSessionId) {
+                    sessionStorage.removeItem('pendingStripeSessionId');
+                    await apiCancelStripePayment(pendingSessionId).catch(() => {});
+                }
                 const data = await apiGetCheckoutDetails();
                 setCheckoutData(data);
                 if (data.user && data.user.Address) {
@@ -49,6 +54,17 @@ const CheckoutPage = () => {
             }
         };
         fetchDetails();
+
+        const handlePageShow = async (event) => {
+            if (!event.persisted) return;
+            const pendingSessionId = sessionStorage.getItem('pendingStripeSessionId');
+            if (!pendingSessionId) return;
+            sessionStorage.removeItem('pendingStripeSessionId');
+            await apiCancelStripePayment(pendingSessionId).catch(() => {});
+            fetchDetails();
+        };
+        window.addEventListener('pageshow', handlePageShow);
+        return () => window.removeEventListener('pageshow', handlePageShow);
     }, []);
 
     const handleInputChange = (e) => {
@@ -79,6 +95,9 @@ const CheckoutPage = () => {
                 useCoins: useCoins // Pass the toggle state to backend
             });
             if (response?.checkoutUrl) {
+                if (response.sessionId) {
+                    sessionStorage.setItem('pendingStripeSessionId', response.sessionId);
+                }
                 window.location.href = response.checkoutUrl;
                 return;
             }
