@@ -39,6 +39,9 @@ jest.unstable_mockModule('../models/orders.js', () => ({ default: mockOrder }));
 jest.unstable_mockModule('../models/userHistory.js', () => ({ default: mockUserHistory }));
 jest.unstable_mockModule('../models/SellProduct.js', () => ({ default: mockSellProduct }));
 jest.unstable_mockModule('../models/coinLedger.js', () => ({ default: mockCoinLedger }));
+jest.unstable_mockModule('../config/queue.js', () => ({
+  enqueueOrderSideEffects: jest.fn().mockResolvedValue(undefined),
+}));
 jest.unstable_mockModule('stripe', () => ({
   default: jest.fn(() => mockStripe),
 }));

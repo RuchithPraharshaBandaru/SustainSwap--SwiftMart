@@ -59,7 +59,7 @@ export async function fulfil(orderId, sessionId) {
   });
 
   if (result && !result.notFound && !result.alreadyCompleted && result.order) {
-    enqueueOrderSideEffects({
+    await enqueueOrderSideEffects({
       orderId: String(result.order._id),
       products: result.order.products,
     }).catch(() => {});
