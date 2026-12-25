@@ -1,10 +1,16 @@
 import { Queue, Worker } from "bullmq";
 import IORedis from "ioredis";
+import dotenv from "dotenv";
+import path from "path";
+import { fileURLToPath } from "url";
 import cloudinary from "./cloudinary.js";
 import Product from "../models/product.js";
 import SellerHistory from "../models/sellerHistory.js";
 
-const REDIS_URL = process.env.REDIS_URL || "";
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+dotenv.config({ path: path.join(__dirname, "..", ".env") });
+
 const isTest = process.env.NODE_ENV === "test";
 
 let connection = null;
@@ -69,10 +75,11 @@ async function processMediaCleanup({ imageUrl }) {
  * Falls back gracefully to inline execution when REDIS_URL is absent.
  */
 export function initQueues() {
-  if (!REDIS_URL || isTest || queueAvailable) return false;
+  const redisUrl = process.env.REDIS_URL || "";
+  if (!redisUrl || isTest || queueAvailable) return false;
 
   try {
-    connection = new IORedis(REDIS_URL, {
+    connection = new IORedis(redisUrl, {
       maxRetriesPerRequest: null,
       enableReadyCheck: false,
     });
