@@ -1,6 +1,6 @@
 # SustainSwap SwiftMart
 
-A full-stack sustainable fashion & circular-economy e-commerce platform connecting **Customers**, **Sellers**, **Industries**, **Delivery Riders**, and **Admins/Managers**.
+A full-stack sustainable fashion & circular-economy e-commerce platform connecting **Customers**, **Sellers**, **Industries** and **Admins/Managers**.
 
 ---
 
